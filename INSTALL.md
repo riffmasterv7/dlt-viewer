@@ -32,11 +32,40 @@ Alexander Wenzel <Alexander.AW.Wenzel@bmw.de>
 
 ## Build DLT Viewer in Windows
 
-* Install Qt5 SDK or Qt6 SDK and Microsoft Visual Studio Build Tools 2019
-* If needed adapt you configuration in build_config.bat
-* Run build_sdk_windows_qt5_MSVC_interactive.bat
+Install Git, CMake 3.27 or newer (with support for your Visual Studio version),
+the Visual Studio 2022 or newer Desktop development with C++ workload, and the
+Windows SDK. From PowerShell in the repository root, run:
 
-The DLT Viewer will be installed by default in C:\DltViewerSDK
+```powershell
+.\build_windows_release.ps1
+```
+
+If `QTDIR` is unset or points to a missing directory and CMake can't find an
+installed Qt kit, it downloads checksum-verified Qt 6.8.3 MSVC x64 binaries
+(Qt Base and Qt SerialPort) into `build/windows-release/_deps`. The first
+configure needs internet access. Later builds reuse the same kit.
+
+To use an installed kit instead, set `QTDIR` to its root directory or pass
+`-QtDir` to the script. To use the presets directly, run:
+
+```powershell
+cmake --preset windows-release
+cmake --build --preset windows-release --parallel
+```
+
+To prohibit downloading, configure with `cmake --preset windows-release -DDLT_DOWNLOAD_QT=OFF`.
+
+The build stages a release folder at `build/DLTViewer-<version>-win64`. It
+contains the viewer, commander, parser, runtime DLLs, plugins, and SDK files.
+The PowerShell script prints the exact path. To launch the staged viewer:
+
+```powershell
+$release = (Get-Content 'build/windows-release/release_dir.txt' -Raw).Trim()
+& (Join-Path $release 'dlt-viewer.exe')
+```
+
+For SDK packaging, see the [legacy Windows SDK script](build_sdk_windows_qt6_MSVC_cmake.bat).
+Unlike the preset, that script recreates the `build` directory.
 
 ## Create SDK (Linux)
 

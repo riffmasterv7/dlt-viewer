@@ -382,12 +382,18 @@ typedef struct
 /**
 * The sturcture of the Dltv2 base header
 */
+#ifdef _MSC_VER
+#pragma pack(push, 1)
+#endif
 typedef struct dltv2baseheader
 {
         uint32_t htyp2;
         uint8_t mcnt;
         uint16_t len;
 } PACKED Dltv2header;
+#ifdef _MSC_VER
+#pragma pack(pop)
+#endif
 
 /**
 * The sturcture of the Dltv2 optional header

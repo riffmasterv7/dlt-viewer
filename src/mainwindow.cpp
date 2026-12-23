@@ -51,6 +51,7 @@
 #include <QStyleFactory>
 #include <QTextStream>
 #include <QTemporaryFile>
+#include <QTemporaryDir>
 #include <QtEndian>
 #include <QDir>
 #include <QDirIterator>
@@ -1441,7 +1442,7 @@ void MainWindow::openRecentFile()
     }
 }
 
-bool MainWindow::openDltFile(QStringList fileNames)
+bool MainWindow::openDltFile(QStringList fileNames, bool formatsDetected)
 {
     /* close existing file */
     bool ret = false;
@@ -1482,7 +1483,7 @@ bool MainWindow::openDltFile(QStringList fileNames)
     }
 
     /* if the input files are not in DLT format, convert them first */
-    if (QDltOptManager::getInstance()->get_inputmode() == e_inputmode::STREAM){
+    if (!formatsDetected && QDltOptManager::getInstance()->get_inputmode() == e_inputmode::STREAM){
         /* tempfile must be static to prevent deletion before application finishes */
         static QTemporaryFile tempfile; 
         DltFile importfile;
@@ -1514,6 +1515,7 @@ bool MainWindow::openDltFile(QStringList fileNames)
     /* open existing file and append new data */
     outputfile.setFileName(fileNames.last());
     setCurrentFile(fileNames.last());
+    qfile.setDLTv2Support(formatsDetected || settings->supportDLTv2Decoding);
     // CLI mode stays read-only to avoid interfering with the indexer's Windows size query.
     if( !QDltOptManager::getInstance()->isCommandlineMode()
             && true == outputfile.open(QIODevice::WriteOnly|QIODevice::Append) )
@@ -1649,101 +1651,86 @@ void MainWindow::appendDltFile(const QString &fileName)
 
 void MainWindow::on_action_menuFile_Import_DLT_Stream_triggered()
 {
-    QString fileName = QFileDialog::getOpenFileName(this,
-        tr("Import DLT Stream"), workingDirectory.getDltDirectory(), tr("DLT Stream file (*.*)"));
-   
-    if(fileName.isEmpty())
-        return;
-
-    /* change DLT file working directory */
-    workingDirectory.setDltDirectory(QFileInfo(fileName).absolutePath());
-
-    DltFile importfile;
-
-    dlt_file_init(&importfile,0);
-
-    /* open DLT stream file */
-    // fix can not open dlt file in chinese environment
-    if (QString::fromLatin1(fileName.toLatin1()) == fileName) {
-        dlt_file_open(&importfile,fileName.toLatin1(),0);
-    } else {
-        dlt_file_open(&importfile,fileName.toLocal8Bit(),0);
-    }
-
-    /* parse and build index of complete log file and show progress */
-    if(!outputfile.isOpen() && !outputfile.open(QIODevice::WriteOnly|QIODevice::Append))
-    {
-        qDebug() << "Failed opening WriteOnly" << outputfile.fileName();
-        return;
-    }
-    int version = (dlt_file_check_version(&importfile,0)&0xe0) >>5;
-    qDebug() << "DLT file version " << version;
-    auto dltReadFunc = (version == 2)  ? dltv2_file_read_raw : dlt_file_read_raw;
-	while (dltReadFunc(&importfile,false,0)>=0)
-	        {   
-	            outputfile.write((char*)importfile.msg.headerbuffer,importfile.msg.headersize);
-	            outputfile.write((char*)importfile.msg.databuffer,importfile.msg.datasize);
-	        }
-    outputfile.flush();
-    outputfile.close();
-
-    dlt_file_free(&importfile,0);
-
-    if(importfile.error_messages>0)
-    {
-        QMessageBox::warning(this, QString("DLT Stream import"),
-                             QString("At least %1 corrupted messages during import found!").arg(importfile.error_messages));
-    }
-
-    reloadLogFile();
+    importDltStreams(false);
 }
 
 void MainWindow::on_action_menuFile_Import_DLT_Stream_with_Serial_Header_triggered()
 {
-    QString fileName = QFileDialog::getOpenFileName(this,
-        tr("Import DLT Stream with serial header"), workingDirectory.getDltDirectory(), tr("DLT Stream file (*.*)"));
+    importDltStreams(true);
+}
 
-    if(fileName.isEmpty())
+void MainWindow::importDltStreams(bool serialHeader)
+{
+    const QString title = serialHeader ? tr("Import DLT Stream with serial header") : tr("Import DLT Stream");
+    QStringList fileNames = QFileDialog::getOpenFileNames(this, title,
+        workingDirectory.getDltDirectory(), tr("DLT Stream file (*.*)"));
+    if(fileNames.isEmpty())
         return;
 
-    /* change DLT file working directory */
-    workingDirectory.setDltDirectory(QFileInfo(fileName).absolutePath());
+    fileNames.sort();
+    workingDirectory.setDltDirectory(QFileInfo(fileNames.first()).absolutePath());
 
-    DltFile importfile;
-
-    dlt_file_init(&importfile,0);
-
-    /* open DLT stream file */
-    // fix can not open dlt file in chinese environment
-    if (QString::fromLatin1(fileName.toLatin1()) == fileName) {
-        dlt_file_open(&importfile,fileName.toLatin1(),0);
-    } else {
-        dlt_file_open(&importfile,fileName.toLocal8Bit(),0);
-    }
-
-    /* parse and build index of complete log file and show progress */
     if(!outputfile.isOpen() && !outputfile.open(QIODevice::WriteOnly|QIODevice::Append))
     {
-        qDebug() << "Failed opening WriteOnly" << outputfile.fileName();
+        QMessageBox::warning(this, title, tr("Could not open the destination log: %1").arg(outputfile.errorString()));
         return;
     }
-    while (dlt_file_read_raw(&importfile,true,0)>=0)
+
+    QStringList warnings;
+    bool imported = false;
+    bool writeFailed = false;
+    const QFileInfo destination(outputfile.fileName());
+    for (const QString &fileName : fileNames)
     {
-        outputfile.write((char*)importfile.msg.headerbuffer,importfile.msg.headersize);
-        outputfile.write((char*)importfile.msg.databuffer,importfile.msg.datasize);
+        const QFileInfo source(fileName);
+        if (source == destination)
+        {
+            warnings.append(tr("Cannot import the destination log into itself: %1").arg(source.fileName()));
+            continue;
+        }
+
+        DltFile importfile;
+        dlt_file_init(&importfile, 0);
+        const QByteArray latinName = fileName.toLatin1();
+        const QByteArray localName = QString::fromLatin1(latinName) == fileName ? latinName : fileName.toLocal8Bit();
+        if (dlt_file_open(&importfile, localName.constData(), 0) < 0)
+        {
+            dlt_file_free(&importfile, 0);
+            warnings.append(tr("Could not open stream: %1").arg(source.fileName()));
+            continue;
+        }
+
+        const bool version2 = !serialHeader && (dlt_file_check_version(&importfile, 0) & 0xe0) == 0x40;
+        const auto readMessage = version2 ? dltv2_file_read_raw : dlt_file_read_raw;
+        while (readMessage(&importfile, serialHeader, 0) >= 0)
+        {
+            const auto &message = importfile.msg;
+            if (outputfile.write(reinterpret_cast<const char *>(message.headerbuffer), message.headersize) != message.headersize ||
+                outputfile.write(reinterpret_cast<const char *>(message.databuffer), message.datasize) != message.datasize)
+            {
+                writeFailed = true;
+                break;
+            }
+            imported = true;
+        }
+
+        if (!writeFailed && importfile.file_position < importfile.file_length)
+            warnings.append(tr("Import stopped before the end of stream: %1").arg(source.fileName()));
+        if (importfile.error_messages > 0)
+            warnings.append(tr("%1: %n corrupted message(s) during import.", nullptr, importfile.error_messages).arg(source.fileName()));
+        dlt_file_free(&importfile, 0);
+        if (writeFailed)
+            break;
     }
-    outputfile.flush();
+
+    if (writeFailed || !outputfile.flush())
+        warnings.append(tr("Could not write to the destination log: %1").arg(outputfile.errorString()));
     outputfile.close();
 
-    dlt_file_free(&importfile,0);
-
-    if(importfile.error_messages>0)
-    {
-        QMessageBox::warning(this, QString("Import DLT Stream with serial header"),
-                             QString("%1 corrupted messages during import found!").arg(importfile.error_messages));
-    }
-
-    reloadLogFile();
+    if (imported)
+        reloadLogFile();
+    if (!warnings.isEmpty())
+        QMessageBox::warning(this, title, warnings.join('\n'));
 }
 
 void MainWindow::on_actionAppend_triggered()
@@ -8162,6 +8149,113 @@ void MainWindow::keyPressEvent ( QKeyEvent * event )
     QMainWindow::keyPressEvent(event);
 }
 
+static bool writeDroppedDltStream(QFile &source, QFile &destination)
+{
+    DltStorageHeader storageV1{};
+    Dltv2StorageHeader storageV2{};
+    dlt_set_storageheader(&storageV1, "ECU1");
+    dltv2_set_storageheader(&storageV2, "ECU1");
+    const bool serial = source.peek(4) == QByteArrayLiteral("DLS\x01");
+    QDltMsg message;
+
+    while (!source.atEnd())
+    {
+        if (serial && source.read(4) != QByteArrayLiteral("DLS\x01"))
+            return false;
+
+        QByteArray frame = source.read(4);
+        if (frame.size() != 4)
+            return false;
+        const int version = (static_cast<quint8>(frame.at(0)) & 0xe0) >> 5;
+        if (version != 1 && version != 2)
+            return false;
+
+        const int lengthOffset = version == 1 ? 2 : 5;
+        const int baseHeaderSize = lengthOffset + 2;
+        if (version == 2)
+            frame.append(source.read(baseHeaderSize - frame.size()));
+        if (frame.size() != baseHeaderSize)
+            return false;
+        const int frameSize = qFromBigEndian<quint16>(frame.constData() + lengthOffset);
+        if (frameSize < baseHeaderSize)
+            return false;
+        frame.append(source.read(frameSize - baseHeaderSize));
+        if (frame.size() != frameSize || message.checkMsgSize(frame.constData(), frameSize, true) != frameSize)
+            return false;
+
+        const char *storageHeader = version == 1 ? reinterpret_cast<const char *>(&storageV1)
+                                                : reinterpret_cast<const char *>(&storageV2);
+        const qint64 storageSize = version == 1 ? sizeof(storageV1) : 14 + DLT_ID_SIZE;
+        if (destination.write(storageHeader, storageSize) != storageSize || destination.write(frame) != frameSize)
+            return false;
+    }
+    return destination.flush();
+}
+
+void MainWindow::openDroppedDltFiles(QStringList fileNames)
+{
+    std::sort(fileNames.begin(), fileNames.end(), [](const QString &left, const QString &right) {
+        const int byName = QFileInfo(left).fileName().compare(QFileInfo(right).fileName(), Qt::CaseInsensitive);
+        return byName != 0 ? byName < 0 : left < right;
+    });
+
+    QStringList openPaths;
+    QStringList warnings;
+    std::unique_ptr<QTemporaryDir> convertedStreams;
+    bool lastPathIsTemporary = false;
+    for (const QString &fileName : fileNames)
+    {
+        QFile source(fileName);
+        if (!source.open(QIODevice::ReadOnly))
+        {
+            warnings.append(tr("Could not open %1: %2").arg(fileName, source.errorString()));
+            continue;
+        }
+
+        const QByteArray prefix = source.peek(4);
+        if (prefix == QByteArrayLiteral("DLT\x01") || prefix == QByteArrayLiteral("DLT\x02"))
+        {
+            openPaths.append(fileName);
+            lastPathIsTemporary = false;
+            continue;
+        }
+        if (prefix.size() != 4)
+        {
+            warnings.append(tr("Not a DLT file: %1").arg(fileName));
+            continue;
+        }
+
+        if (!convertedStreams)
+            convertedStreams = std::make_unique<QTemporaryDir>();
+        const QString subdirectory = QString::number(openPaths.size());
+        const QDir directory(convertedStreams->path());
+        if (!convertedStreams->isValid() || !directory.mkpath(subdirectory))
+        {
+            warnings.append(tr("Could not create temporary storage for %1").arg(fileName));
+            continue;
+        }
+        const QString convertedPath = directory.filePath(subdirectory + '/' + QFileInfo(fileName).fileName());
+        QFile destination(convertedPath);
+        if (!destination.open(QIODevice::WriteOnly) || !writeDroppedDltStream(source, destination))
+        {
+            destination.remove();
+            warnings.append(tr("Could not convert DLT stream: %1").arg(fileName));
+            continue;
+        }
+        openPaths.append(convertedPath);
+        lastPathIsTemporary = true;
+    }
+
+    if (!openPaths.isEmpty() && openDltFile(openPaths, true))
+    {
+        droppedStreamDirectory = std::move(convertedStreams);
+        outputfileIsTemporary = lastPathIsTemporary;
+        outputfileIsFromCLI = false;
+    }
+    if (!warnings.isEmpty())
+        QMessageBox::warning(this, tr("Open Dropped DLT Files"), warnings.join('\n'));
+}
+
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
     if (event->mimeData()->hasUrls())
@@ -8271,10 +8365,7 @@ void MainWindow::dropEvent(QDropEvent *event)
         }
         if(!filenames.isEmpty())
         {
-            /* DLT log file dropped */
-            openDltFile(filenames);
-            outputfileIsTemporary = false;
-            outputfileIsFromCLI   = false;
+            openDroppedDltFiles(filenames);
         }
     }
     else

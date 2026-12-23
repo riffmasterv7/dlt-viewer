@@ -24,7 +24,13 @@ endif()
 install(FILES
     "${DLT_QT_LIB_DIR}/../plugins/iconengines/qsvgicon.dll"
     DESTINATION "${DLT_EXECUTABLE_INSTALLATION_PATH}/iconengines"
-    COMPONENT qt_libraries)
+    COMPONENT qt_libraries
+    OPTIONAL)
+install(FILES
+    "${DLT_QT_LIB_DIR}/${QT_PREFIX}Svg.dll"
+    DESTINATION "${DLT_EXECUTABLE_INSTALLATION_PATH}"
+    COMPONENT qt_libraries
+    OPTIONAL)
 install(FILES
     "${DLT_QT_LIB_DIR}/../plugins/platforms/qwindows.dll"
     "${DLT_QT_LIB_DIR}/../plugins/platforms/qoffscreen.dll"

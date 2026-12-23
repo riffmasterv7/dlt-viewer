@@ -355,7 +355,6 @@ bool QDltFile::createIndex()
 bool QDltFile::updateIndex()
 {
     QByteArray buf;
-    qint64 pos = 0;
     quint16 last_message_length = 0;
     quint8 version=1;
     qint64 lengthOffset=2;
@@ -365,6 +364,7 @@ bool QDltFile::updateIndex()
 
     for(int numFile=0;numFile<files.size();numFile++)
     {
+        qint64 pos = 0;
         /* check if file is already opened */
         if(false == files[numFile]->infile.isOpen())
         {

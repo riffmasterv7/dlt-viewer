@@ -30,6 +30,7 @@
 #include <QProgressBar>
 #include <QVector>
 #include <QPointer>
+#include <memory>
 
 #include <QTableWidget>
 #include <QAbstractItemModel>
@@ -115,6 +116,7 @@ namespace Ui {
 
 struct EcuTree;
 class QDltExporter;
+class QTemporaryDir;
 
 class MainWindow : public QMainWindow
 {
@@ -139,6 +141,7 @@ private:
 
     QDltControl qcontrol;
     QFile outputfile;
+    std::unique_ptr<QTemporaryDir> droppedStreamDirectory;
     bool outputfileIsTemporary;
     bool outputfileIsFromCLI;
     CTableModel *m_tableModel;
@@ -377,11 +380,13 @@ private:
 
     bool anyFiltersEnabled();
 
-    bool openDltFile(QStringList fileName);
+    bool openDltFile(QStringList fileName, bool formatsDetected = false);
+    void openDroppedDltFiles(QStringList fileNames);
     bool openDlpFile(QString filename);
     bool openDlfFile(QString filename, bool replace);
 
     void appendDltFile(const QString &fileName);
+    void importDltStreams(bool serialHeader);
 
     void commandLineConvertToASCII();
     void commandLineConvertToDLT();

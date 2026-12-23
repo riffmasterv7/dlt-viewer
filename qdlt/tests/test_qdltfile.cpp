@@ -9,6 +9,30 @@
 #include "messagestore.h"
 #include "qdltfile.h"
 
+TEST(QDltFile, indexesEachInputFromItsOwnStart)
+{
+    const QByteArray header = QByteArray::fromHex("444c540100000000000000004543553120000006");
+    const QByteArray firstRecord = header + "ab";
+    const QByteArray secondRecord = header + "cd";
+    QTemporaryFile first;
+    QTemporaryFile second;
+    ASSERT_TRUE(first.open());
+    ASSERT_TRUE(second.open());
+    ASSERT_EQ(first.write(firstRecord + firstRecord), firstRecord.size() * 2);
+    ASSERT_EQ(second.write(secondRecord), secondRecord.size());
+    first.close();
+    second.close();
+
+    QDltFile file;
+    ASSERT_TRUE(file.open(first.fileName()));
+    ASSERT_TRUE(file.open(second.fileName(), true));
+    ASSERT_TRUE(file.createIndex());
+    ASSERT_EQ(file.size(), 3);
+
+    QFile reader;
+    EXPECT_EQ(file.getMsg(2, reader), secondRecord);
+}
+
 TEST(QDltFile, callerOwnedReaderReadsIndexedMessages)
 {
     QTemporaryFile source;
